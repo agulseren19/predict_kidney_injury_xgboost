@@ -23,6 +23,58 @@ def compute_f3(y_true, y_pred):
     y_pred_num=np.array([1 if x == 'y' else 0 for x in y_pred])
     return fbeta_score(y_true_num, y_pred_num, beta=3, average='binary')
 
+def process_creatinine_features(df):
+    """
+    Extract multiple statistical features: mean, min, max, last value, slope (linear regression slope over time)
+    from columns named creatinine_result_0, creatinine_result_1, ...
+    Input:
+        df(DataFrame): DataFrame which contains creatinine columns
+    Returns:
+        None
+    """
+    # Find columns with creatinine_result_ and make them numeric
+    creat_cols=[c for c in df.columns if c.startswith("creatinine_result_")]
+
+    for c in creat_cols:
+        df[c]=pd.to_numeric(df[c], errors="coerce")
+
+    df["mean_creatinine"]=df[creat_cols].mean(axis=1)
+    df["min_creatinine"]=df[creat_cols].min(axis=1)
+    df["max_creatinine"]=df[creat_cols].max(axis=1)
+
+    # Last creatinine (the last non-NaN in row order)
+    # Reverse each row's creat_cols, drop NaNs, and take first
+    def last(row):
+        for val in reversed(row):
+            if pd.notna(val):
+                return val
+        return np.nan
+
+    df["last_creatinine"]=df[creat_cols].apply(last, axis=1)
+
+    # Slope approximates the rate of change via linear regression
+    # Each creatinine_result_i is treated as a point: (i, creat[i]) for i=0..N
+    # Then a simple linear regression slope is done. If fewer than 2 valid points->slope=0
+    slopes=[]
+    for idx, row in df[creat_cols].iterrows():
+        xvals=[]
+        yvals=[]
+        for i, val in enumerate(row):
+            if pd.notna(val):
+                xvals.append(i)
+                yvals.append(val)
+        if len(xvals) < 2:
+            slopes.append(0.0)
+            continue
+        x=np.array(xvals, dtype=float)
+        y=np.array(yvals, dtype=float)
+        # Linear regression to find slope using np.polyfit
+        slope, intercept=np.polyfit(x, y, 1)
+        slopes.append(slope)
+    df["slope_creatinine"]=slopes
+
+    # Fill any leftover NaNs
+    df.fillna(0, inplace=True)
 
 def read_dataset(csv_path, is_train=True):
     """
